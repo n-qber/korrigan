@@ -60,7 +60,8 @@ def pill(cr, x, y, text, color, alpha=1.0):
 class Sim:
     """Just enough of korrigan.Korrigan to animate without a window."""
 
-    def __init__(self):
+    def __init__(self, character="claude"):
+        self.character = K.characters.load(character)
         self.pose = K.sleep_pose(0)
         self.pop = 1.0
         self.alpha = 1.0
@@ -73,14 +74,10 @@ class Sim:
         self.move = "bounce"
         self.moves = ["bounce", "wave", "sway", "spin", "wiggle"]
         self.u = U
-        self.rects = K.Korrigan.rects
         self.blink_until = 0.0
         self.next_blink = 2.0
 
     # borrowed drawing/particle helpers
-    def draw_face(self, *a):
-        return K.Korrigan.draw_face(self, *a)
-
     def head_xy(self):
         return K.Korrigan.head_xy(self)
 
@@ -203,6 +200,34 @@ def music_vs_speech():
     save_gif(frames, os.path.join(OUT, "music-vs-speech.gif"))
 
 
+def cast():
+    """Every built-in character dancing side by side, name underneath."""
+    keys = [k for k, _ in K.characters.names()]
+    cw, H = 200, 260
+    W = cw * len(keys)
+    sims = [Sim(k) for k in keys]
+    for s in sims:
+        s.state = "dance"
+    frames, t, dt = [], 0.0, 1.0 / FPS
+    while t < 8.0:  # 16 beats: two moves each
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+        cr = cairo.Context(surf)
+        bg(cr, W, H)
+        for i, s in enumerate(sims):
+            s.step(t, dt, True)
+            s.draw(cr, cw * i + cw / 2, H - 50)
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(15)
+            cr.set_source_rgba(1, 1, 1, 0.75)
+            label = f"{s.character.name}  ({s.character.key}.py)"
+            ext = cr.text_extents(label)
+            cr.move_to(cw * i + cw / 2 - ext.x_advance / 2, H - 16)
+            cr.show_text(label)
+        frames.append(to_image(surf))
+        t += dt
+    save_gif(frames, os.path.join(OUT, "characters.gif"))
+
+
 def moves():
     """One looping strip with every dance move."""
     names = list(K.MOVES)
@@ -238,3 +263,4 @@ if __name__ == "__main__":
     hero()
     music_vs_speech()
     moves()
+    cast()

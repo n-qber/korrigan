@@ -34,6 +34,16 @@ When the song stops, Claude curls up and naps (or vanishes, if you prefer).
 <img src="docs/moves.gif" alt="The five dance moves: bounce, sway, wave, spin, wiggle" width="850">
 </div>
 
+### The cast
+
+<div align="center">
+<img src="docs/characters.gif" alt="Claude and Wisp, a little ghost, dancing side by side" width="400">
+</div>
+
+Claude has company: `./korrigan --character wisp`, or pick one from the right-click menu.
+Want someone else dancing on your desktop? [Draw your own](#make-your-own-character): it's
+one small Python file.
+
 ## Quick start
 
 ```bash
@@ -60,11 +70,12 @@ without them, Claude dances to anything a media player plays.
 |----------------------|-----------------------------------------------------------------|
 | Left-drag            | Move Claude (the position is saved)                             |
 | Click                | Poke (a spin while dancing, a sleepy peek while napping)        |
-| Right-click          | Menu: idle behaviour, what counts as music, size, YAMNet on/off |
+| Right-click          | Menu: character, idle behaviour, what counts as music, size, YAMNet |
 | Hover                | See what Claude is dancing to, or what Claude hears instead     |
 
 ```bash
 ./korrigan --idle hide      # disappear when nothing plays (works on the running instance)
+./korrigan --character wisp # swap the dancer (--list-characters shows who's available)
 ./korrigan --source any     # dance to any app's music, even without a media player
 ./korrigan --classify off   # skip YAMNet: anything playing counts
 ./korrigan --autostart on   # start with your session
@@ -74,6 +85,52 @@ without them, Claude dances to anything a media player plays.
 
 Running `korrigan` again with options reconfigures the running instance, so there's never a
 second Claude. Settings live in `~/.config/korrigan/config.json`.
+
+## Make your own character
+
+A character is one Python file that draws a single frame with cairo. You don't animate
+anything yourself: korrigan hands `draw` a **pose** (arms up or down, legs stepping, eyes
+open or shut, squash and stretch…) and every dance move and the nap come with it for free.
+
+```bash
+mkdir -p ~/.config/korrigan/characters
+cp characters/claude.py ~/.config/korrigan/characters/mine.py   # start from Claude
+$EDITOR ~/.config/korrigan/characters/mine.py
+./korrigan --character mine
+```
+
+A minimal character:
+
+```python
+from characters import kit
+
+NAME = "Blob"                 # shown in the menu and tooltips
+HEIGHT = 10.0                 # body height in units: notes and z's float from the top
+ACCENT = kit.rgb("#57D98A")   # colour of the music notes
+
+GREEN = kit.rgb("#57D98A")
+
+def draw(cr, p):
+    # 1 unit = one chunky pixel. The origin is the bottom-centre of the body; y grows
+    # downwards, so the body sits above 0 and the legs hang below it, down to p["leg"].
+    w, h = 12 * p["sx"], HEIGHT * p["sy"]
+    body = [(-w / 2, -h, w, h)]
+    arms = [(-w / 2 - 2, -h / 2 - 5 * p["armL"], 2, 3),
+            (w / 2, -h / 2 - 5 * p["armR"], 2, 3)]
+    kit.outline(cr, body + arms)
+    kit.rects(cr, body + arms, GREEN)
+    if p["flip"] > 0.15:      # facing you (not mid-spin)
+        kit.eyes(cr, p, (p["lookX"] - 3, p["lookX"] + 1.5), -h * 0.7)
+```
+
+The full list of pose values is at the top of [`characters/__init__.py`](characters/__init__.py),
+and [`characters/kit.py`](characters/kit.py) has the pixel helpers (`rects`, `outline`, `eyes`,
+`mouth`). For a character that breaks the mould, see [`wisp.py`](characters/wisp.py): it has
+no legs, so it floats at leg height and its hem ripples instead.
+
+**Want to share yours?** Put it in [`characters/`](characters), run
+`python3 tools/render_media.py` to see it in `docs/characters.gif`, and open a pull request.
+Please keep it original: no characters copied from games, shows or brands.
 
 ## How it works
 

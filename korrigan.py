@@ -40,6 +40,9 @@ gi.require_foreign("cairo")
 import cairo  # noqa: E402
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import characters  # noqa: E402
+
 APP_ID = "io.github.korrigan"
 CONFIG_DIR = os.path.join(GLib.get_user_config_dir(), "korrigan")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -54,18 +57,14 @@ MODEL_FILES = {  # official YAMNet release (tensorflow/models research/audioset/
 }
 
 DEFAULTS = {"idle": "sleep", "size": 96, "source": "mpris", "classify": True, "ignore": [],
-            "x": None, "y": None}
+            "character": characters.DEFAULT, "x": None, "y": None}
 SIZES = {"Small": 64, "Medium": 96, "Large": 144}
 
 IDLE_DELAY = 4.0  # seconds of silence before dozing off
 DEFAULT_BPM = 118.0
 
-# Palette (Claude terracotta)
-BODY = (0xD9 / 255, 0x77 / 255, 0x57 / 255)
-LIGHT = (0xEB / 255, 0x9C / 255, 0x80 / 255)
-SHADE = (0xB4 / 255, 0x5A / 255, 0x3C / 255)
+# Particle colours (the music notes use the character's ACCENT)
 OUTLINE = (0x3A / 255, 0x1E / 255, 0x14 / 255)
-EYE = (0x1C / 255, 0x12 / 255, 0x0E / 255)
 CREAM = (0xF7 / 255, 0xEC / 255, 0xE2 / 255)
 
 DEBUG = False
@@ -555,6 +554,8 @@ class Korrigan(Gtk.Window):
         self.clock = BeatClock()
         self.classifier = MusicClassifier(self.meter, cfg.get("classify", True))
         self.hears_non_music = False
+        self.character = characters.load(cfg.get("character"))
+        cfg["character"] = self.character.key  # an unknown name fell back to the default
 
         self.state = "sleep"
         self.state_t = 0.0
@@ -690,7 +691,7 @@ class Korrigan(Gtk.Window):
 
     def show_menu(self, ev):
         menu = Gtk.Menu()
-        title = Gtk.MenuItem(label="Claude ♪")
+        title = Gtk.MenuItem(label=f"{self.character.name} ♪")
         title.set_sensitive(False)
         menu.append(title)
         menu.append(Gtk.SeparatorMenuItem())
@@ -708,6 +709,8 @@ class Korrigan(Gtk.Window):
             item.set_submenu(sub)
             menu.append(item)
 
+        radio_group("Character", [(name, key) for key, name in characters.names()],
+                    self.character.key, lambda v: self.set_option(character=v))
         radio_group("When idle", [("Sleep", "sleep"), ("Disappear", "hide")],
                     self.cfg["idle"], lambda v: self.set_option(idle=v))
         radio_group("Listen to", [("Media players (MPRIS)", "mpris"), ("Any sound", "any")],
@@ -740,6 +743,10 @@ class Korrigan(Gtk.Window):
                 changed = True
         if "size" in kw and kw["size"]:
             self.apply_size()
+        if kw.get("character"):
+            self.character = characters.load(kw["character"])
+            self.cfg["character"] = self.character.key
+            self.queue_draw()
         if kw.get("classify") is not None:
             self.classifier.enabled = kw["classify"]
         if "ignore" in kw and kw["ignore"] is not None:
@@ -908,7 +915,7 @@ class Korrigan(Gtk.Window):
     def head_xy(self):
         """Top-centre of the head in units, relative to the ground centre."""
         p = self.pose
-        return p["dx"], -(p["leg"] + 10.0 * p["sy"]) + p["dy"]
+        return p["dx"], -(p["leg"] + self.character.height * p["sy"]) + p["dy"]
 
     def spawn(self, kind, x, y, vx, vy, life, size):
         if len(self.particles) < 40:
@@ -934,16 +941,17 @@ class Korrigan(Gtk.Window):
 
     def update_tooltip(self):
         np = self.mpris.now_playing()
+        name = self.character.name
         if self.state in ("dance", "waking", "appear"):
             if np and np[1]:
-                text = f"Claude is dancing to “{np[1]}”" + (f" by {np[2]}" if np[2] else "")
+                text = f"{name} is dancing to “{np[1]}”" + (f" by {np[2]}" if np[2] else "")
             else:
-                text = "Claude is dancing ♪"
+                text = f"{name} is dancing ♪"
         elif self.hears_non_music:
             what = self.classifier.top.lower() or "something"
-            text = f"Claude hears {what}, not music, and keeps napping."
+            text = f"{name} hears {what}, not music, and keeps napping."
         else:
-            text = "Claude is napping. Play a song to wake Claude up."
+            text = f"{name} is napping. Play a song to wake them up."
         if text != self.get_tooltip_text():
             self.set_tooltip_text(text)
 
@@ -981,66 +989,14 @@ class Korrigan(Gtk.Window):
         cr.set_source_rgba(0, 0, 0, 0.22)
         cr.fill()
 
-    @staticmethod
-    def rects(cr, rects, color, grow=0.0):
-        cr.set_source_rgb(*color)
-        for x, y, w, h in rects:
-            cr.rectangle(x - grow, y - grow, w + 2 * grow, h + 2 * grow)
-        cr.fill()
-
     def draw_creature(self, cr, p):
-        leg = p["leg"]
+        """Move/tilt/flip the canvas for the pose, then let the character draw itself."""
         cr.save()
-        cr.translate(p["dx"], -leg + p["dy"])
+        cr.translate(p["dx"], -p["leg"] + p["dy"])
         cr.rotate(p["tilt"])
         cr.scale(p["flip"] if abs(p["flip"]) > 0.08 else 0.08, 1.0)
-
-        # body-local coordinates: origin = bottom centre of the body, y up is negative
-        bw, bh = 14.0 * p["sx"], 10.0 * p["sy"]
-        x0, y0 = -bw / 2, -bh
-        legs = []
-        for i, lx in enumerate((-5.6, -2.6, 1.0, 4.0)):
-            lift = p["liftA"] if i % 2 == 0 else p["liftB"]
-            lh = max(0.4, leg - lift)
-            legs.append((lx * p["sx"], -0.2, 1.6, lh + 0.2))
-
-        def arm(side, r):
-            ay = y0 + bh * 0.42 - r * 6.0
-            ax = (x0 - 2.2 - r * 0.4) if side < 0 else (x0 + bw + 0.2 + r * 0.4)
-            return (ax, ay, 2.0, 3.0)
-
-        arms = [arm(-1, p["armL"]), arm(1, p["armR"])]
-        body = [(x0, y0, bw, bh)]
-
-        g = 0.45
-        self.rects(cr, legs + arms + body, OUTLINE, g)
-        self.rects(cr, legs, SHADE)
-        self.rects(cr, arms, BODY)
-        self.rects(cr, body, BODY)
-        self.rects(cr, [(x0, y0, bw, 1.0), (x0, y0, 1.0, bh)], LIGHT)
-        self.rects(cr, [(x0, -1.3, bw, 1.3), (x0 + bw - 1.0, y0, 1.0, bh)], SHADE)
-
-        if p["flip"] > 0.15:
-            self.draw_face(cr, p, x0, y0, bw, bh)
+        self.character.draw(cr, p)
         cr.restore()
-
-    def draw_face(self, cr, p, x0, y0, bw, bh):
-        cx = x0 + bw / 2 + p["lookX"]
-        ey = y0 + bh * 0.28
-        eh = 2.8 * p["sy"]
-        eye_xs = (cx - 3.8, cx + 2.3)
-        if p["happy"] > 0.5 and p["eye"] > 0.5:
-            for ex in eye_xs:  # ^ ^
-                self.rects(cr, [(ex - 0.4, ey + 1.0, 0.9, 0.9), (ex + 0.4, ey + 0.2, 0.9, 0.9),
-                                (ex + 1.2, ey + 1.0, 0.9, 0.9)], EYE)
-        elif p["eye"] > 0.15:
-            h = eh * p["eye"]
-            self.rects(cr, [(ex, ey + (eh - h) / 2, 1.5, h) for ex in eye_xs], EYE)
-        else:  # closed
-            self.rects(cr, [(ex - 0.4, ey + eh * 0.55, 2.3, 0.6) for ex in eye_xs], EYE)
-        if p["mouth"] > 0.1:
-            mh = 0.4 + 1.1 * p["mouth"]
-            self.rects(cr, [(cx - 1.0, ey + eh + 1.0, 2.0, mh)], EYE)
 
     def draw_particles(self, cr):
         for pt in self.particles:
@@ -1060,7 +1016,7 @@ class Korrigan(Gtk.Window):
             cr.set_line_width(0.5)
             cr.set_source_rgba(*OUTLINE, a)
             cr.stroke_preserve()
-            cr.set_source_rgba(*(BODY if pt.kind in "♪♫" else CREAM), a)
+            cr.set_source_rgba(*(self.character.accent if pt.kind in "♪♫" else CREAM), a)
             cr.fill()
             cr.restore()
 
@@ -1074,6 +1030,11 @@ def build_parser():
         description="A little Claude that dances on your desktop while music plays.")
     p.add_argument("--idle", choices=["sleep", "hide"],
                    help="what to do when no music plays: sleep on screen, or disappear")
+    p.add_argument("--character", metavar="NAME",
+                   help="who dances: claude (default), wisp, or your own "
+                        "(see --list-characters)")
+    p.add_argument("--list-characters", action="store_true",
+                   help=f"list characters (add your own in {characters.USER_DIR})")
     p.add_argument("--size", type=int, metavar="PX", help="creature width in pixels (default 96)")
     p.add_argument("--source", choices=["mpris", "any"],
                    help="mpris: only media players count as music (default); "
@@ -1122,7 +1083,7 @@ class App(Gtk.Application):
             return 0
         if args.debug:
             DEBUG = True
-        opts = dict(idle=args.idle, size=args.size, source=args.source, ignore=args.ignore_player,
+        opts = dict(idle=args.idle, size=args.size, character=args.character, source=args.source, ignore=args.ignore_player,
                     classify=None if args.classify is None else args.classify == "on")
         if self.creature is None:
             cfg = load_config()
@@ -1162,6 +1123,12 @@ class App(Gtk.Application):
 
 def main():
     args = build_parser().parse_args()  # validates and handles --help locally
+    if args.list_characters:
+        for key, name in characters.names():
+            where = "" if os.path.dirname(characters.available()[key]) == characters.BUILTIN_DIR \
+                else "  (yours)"
+            print(f"{key:12s} {name}{where}")
+        return 0
     if args.autostart:
         set_autostart(args.autostart == "on")
     if args.fetch_model:
