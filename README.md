@@ -61,8 +61,11 @@ back to `nix-shell` with [`shell.nix`](shell.nix). Without Nix, install the depe
 | Fedora        | `python3-gobject python3-cairo gtk3 python3-numpy python3-h5py`       |
 | Arch          | `python-gobject python-cairo gtk3 python-numpy python-h5py`           |
 
-You also need **PipeWire** (`pw-record`) and XWayland or X11. numpy/h5py are optional:
-without them, Claude dances to anything a media player plays.
+You also need XWayland or X11 (every mainstream desktop has one). For the music-vs-speech
+classifier and dancing on the beat, the sound server must be **PipeWire** (`pw-record`): the
+default on Ubuntu 22.10+, Fedora 34+ and most current distros. On older PulseAudio systems
+(Ubuntu 22.04) or without numpy/h5py, Claude still works: it dances whenever a media
+player plays, at a steady 118 BPM.
 
 ## Using it
 

@@ -209,12 +209,16 @@ class LevelMeter:
         self.last_onset = 0.0
         self.last_loud = 0.0
         self.loud_since = None
+        self.started_at = 0.0
+        self.last_frame = 0.0
         self.lock = threading.Lock()
+        self._deaf_logged = False
 
     def start(self):
         if self.running or not self.available:
             return
         self.running = True
+        self.started_at = time.monotonic()
         threading.Thread(target=self._run, daemon=True).start()
         log("meter: start")
 
@@ -271,6 +275,22 @@ class LevelMeter:
             if self.running:
                 time.sleep(1.0)  # pw-record died (sink switch, restart): retry
 
+    def deaf(self, now):
+        """True when we can't hear the speakers: no pw-record (PulseAudio systems), it keeps
+        failing, or it only ever delivers digital silence while something plays (PipeWire
+        installed but not the audio server). The classifier then can't judge anything."""
+        if not self.available:
+            deaf = True
+        elif not self.running or now - self.started_at < 5.0:
+            deaf = False  # not listening yet, or still warming up: wait for a verdict
+        else:
+            deaf = now - self.last_frame > 2.0 or self.last_loud < self.started_at
+        if deaf and not self._deaf_logged:
+            self._deaf_logged = True
+            print("korrigan: can't hear the audio output (is PipeWire the sound server?); "
+                  "dancing to whatever media players play", file=sys.stderr)
+        return deaf
+
     def _process(self, frame):
         with self.lock:
             self.frames.append(frame)
@@ -280,6 +300,7 @@ class LevelMeter:
             a.byteswap()
         rms = math.sqrt(sum(x * x for x in a) / len(a)) / 32768.0
         now = time.monotonic()
+        self.last_frame = now
         self.rms = rms
         self.peak = max(rms, self.peak * 0.995, 0.02)
         # onset: energy jumps above its recent average
@@ -796,7 +817,7 @@ class Korrigan(Gtk.Window):
             heard = True
         else:
             heard = self.cfg["source"] == "any" and self.meter.sustained_sound()
-        if heard and self.classifier.active:
+        if heard and self.classifier.active and not self.meter.deaf(now):
             # something plays: dance only if YAMNet says it's music (not a podcast/video talk)
             self.hears_non_music = self.classifier.verdict is False
             return self.classifier.verdict is True
@@ -1090,13 +1111,19 @@ def build_parser():
     return p
 
 
+def desktop_quote(path):
+    """Quote a path for a .desktop Exec= line (spaces, quotes, $ and % are special there)."""
+    q = "".join("\\" + c if c in '"`$\\' else c for c in path).replace("%", "%%")
+    return '"' + q.replace("\\", "\\\\") + '"'  # .desktop strings unescape \\ first
+
+
 def set_autostart(on):
     if on:
         os.makedirs(os.path.dirname(AUTOSTART_PATH), exist_ok=True)
         with open(AUTOSTART_PATH, "w") as f:
             f.write("[Desktop Entry]\nType=Application\nName=Korrigan\n"
                     "Comment=A little Claude that dances when music plays\n"
-                    f"Exec={os.path.join(HERE, 'korrigan')}\n"
+                    f"Exec={desktop_quote(os.path.join(HERE, 'korrigan'))}\n"
                     "X-GNOME-Autostart-enabled=true\nNoDisplay=true\n")
         print("korrigan: autostart enabled:", AUTOSTART_PATH)
     elif os.path.exists(AUTOSTART_PATH):
