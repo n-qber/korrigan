@@ -44,28 +44,62 @@ Claude has company: `./korrigan --character wisp`, or pick one from the right-cl
 Want someone else dancing on your desktop? [Draw your own](#make-your-own-character): it's
 one small Python file.
 
-## Quick start
+## Install
+
+### Ubuntu, Debian, Fedora, Arch…
+
+**1. Install the dependencies** (Python, GTK and numpy, all from your distro):
+
+| Distro        | Command                                                                                          |
+|---------------|--------------------------------------------------------------------------------------------------|
+| Ubuntu/Debian | `sudo apt install git python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-numpy python3-h5py`      |
+| Fedora        | `sudo dnf install git python3-gobject python3-cairo gtk3 python3-numpy python3-h5py`              |
+| Arch          | `sudo pacman -S git python-gobject python-cairo gtk3 python-numpy python-h5py`                    |
+
+**2. Get korrigan and set it up:**
 
 ```bash
-git clone https://github.com/n-qber/korrigan && cd korrigan
-./korrigan --fetch-model   # one-time: official YAMNet weights (15 MB) → ~/.local/share/korrigan
-./korrigan                 # Claude appears in the bottom-right corner
+git clone https://github.com/n-qber/korrigan ~/.local/share/korrigan-app
+cd ~/.local/share/korrigan-app
+./korrigan --fetch-model           # once: YAMNet's weights from Google (15 MB)
+./korrigan --install               # adds "Korrigan" with its icon to your app menu
+./korrigan --autostart on          # optional: start with your session
+./korrigan                         # Claude appears in the bottom-right corner
 ```
 
-The `korrigan` launcher uses your system Python if it has GTK bindings, and otherwise falls
-back to `nix-shell` with [`shell.nix`](shell.nix). Without Nix, install the dependencies:
+From now on, open it like any app: search for **Korrigan** in your launcher. The menu entry
+runs the copy you cloned, so leave that folder in place (update it with `git pull`).
+`./korrigan --uninstall` removes the menu entry and the autostart.
 
-| Distro        | Packages                                                              |
-|---------------|-----------------------------------------------------------------------|
-| Debian/Ubuntu | `python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-numpy python3-h5py` |
-| Fedora        | `python3-gobject python3-cairo gtk3 python3-numpy python3-h5py`       |
-| Arch          | `python-gobject python-cairo gtk3 python-numpy python-h5py`           |
+### NixOS / Nix
 
-You also need XWayland or X11 (every mainstream desktop has one). For the music-vs-speech
-classifier and dancing on the beat, the sound server must be **PipeWire** (`pw-record`): the
-default on Ubuntu 22.10+, Fedora 34+ and most current distros. On older PulseAudio systems
-(Ubuntu 22.04) or without numpy/h5py, Claude still works: it dances whenever a media
-player plays, at a steady 118 BPM.
+Try it without installing anything:
+
+```bash
+nix run github:n-qber/korrigan
+```
+
+Or install it for good, with the app-menu entry and icon. In a flake-based NixOS config:
+
+```nix
+# flake.nix
+inputs.korrigan.url = "github:n-qber/korrigan";
+
+# configuration.nix (or home.packages in home-manager)
+environment.systemPackages = [ inputs.korrigan.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+```
+
+Then run `korrigan --fetch-model` once, and `korrigan --autostart on` if you want it at login.
+The package also comes as `overlays.default`, and `nix develop` gives a dev shell. Without
+flakes, `./korrigan` in a clone runs through [`shell.nix`](shell.nix) automatically.
+
+### What it needs
+
+XWayland or X11 (every mainstream desktop has one). For the music-vs-speech classifier and
+dancing on the beat, the sound server must be **PipeWire** (`pw-record`): the default on
+Ubuntu 22.10+, Fedora 34+ and most current distros. On older PulseAudio systems (Ubuntu
+22.04) or without numpy/h5py, Claude still works: it dances whenever a media player plays,
+at a steady 118 BPM.
 
 ## Using it
 
@@ -81,7 +115,7 @@ player plays, at a steady 118 BPM.
 ./korrigan --character wisp # swap the dancer (--list-characters shows who's available)
 ./korrigan --source any     # dance to any app's music, even without a media player
 ./korrigan --classify off   # skip YAMNet: anything playing counts
-./korrigan --autostart on   # start with your session
+./korrigan --autostart on   # start with your session (off to stop)
 ./korrigan --quit           # bye
 ./korrigan --debug          # see what the detector sees, every second
 ```

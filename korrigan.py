@@ -43,10 +43,13 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import characters  # noqa: E402
 
-APP_ID = "io.github.korrigan"
+APP_ID = "io.github.n_qber.korrigan"
 CONFIG_DIR = os.path.join(GLib.get_user_config_dir(), "korrigan")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 AUTOSTART_PATH = os.path.join(GLib.get_user_config_dir(), "autostart", "korrigan.desktop")
+MENU_PATH = os.path.join(GLib.get_user_data_dir(), "applications", APP_ID + ".desktop")
+ICON_PATH = os.path.join(GLib.get_user_data_dir(), "icons", "hicolor", "scalable", "apps",
+                         APP_ID + ".svg")
 HERE = os.path.dirname(os.path.realpath(__file__))
 
 DATA_DIR = os.path.join(GLib.get_user_data_dir(), "korrigan")
@@ -1106,6 +1109,10 @@ def build_parser():
                    help="ignore MPRIS players whose bus name contains NAME (repeatable)")
     p.add_argument("--reset-position", action="store_true", help="move back to the corner")
     p.add_argument("--autostart", choices=["on", "off"], help="start with your desktop session")
+    p.add_argument("--install", action="store_true",
+                   help="add Korrigan (with its icon) to your desktop's app menu")
+    p.add_argument("--uninstall", action="store_true",
+                   help="remove it from the app menu and from autostart")
     p.add_argument("--quit", action="store_true", help="stop the running korrigan")
     p.add_argument("--debug", action="store_true", help="print detector state every second")
     return p
@@ -1117,18 +1124,58 @@ def desktop_quote(path):
     return '"' + q.replace("\\", "\\\\") + '"'  # .desktop strings unescape \\ first
 
 
+def launcher_exec():
+    """What a .desktop file should run to start us."""
+    packaged = os.environ.get("KORRIGAN_EXEC")  # set by the Nix package's wrapper
+    if packaged:
+        on_path = shutil.which("korrigan")
+        if on_path and os.path.realpath(on_path) == os.path.realpath(packaged):
+            return "korrigan"  # installed in a profile: survives updates and garbage collection
+        return desktop_quote(packaged)
+    return desktop_quote(os.path.join(HERE, "korrigan"))  # the launcher in this clone
+
+
+def desktop_entry(**extra):
+    """data/<APP_ID>.desktop with Exec pointing at this copy of korrigan."""
+    with open(os.path.join(HERE, "data", APP_ID + ".desktop")) as f:
+        lines = f.read().splitlines()
+    lines = [f"Exec={launcher_exec()}" if ln.startswith("Exec=") else ln for ln in lines]
+    lines += [f"{k}={v}" for k, v in extra.items()]
+    return "\n".join(lines) + "\n"
+
+
+def write_file(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
 def set_autostart(on):
     if on:
-        os.makedirs(os.path.dirname(AUTOSTART_PATH), exist_ok=True)
-        with open(AUTOSTART_PATH, "w") as f:
-            f.write("[Desktop Entry]\nType=Application\nName=Korrigan\n"
-                    "Comment=A little Claude that dances when music plays\n"
-                    f"Exec={desktop_quote(os.path.join(HERE, 'korrigan'))}\n"
-                    "X-GNOME-Autostart-enabled=true\nNoDisplay=true\n")
+        write_file(AUTOSTART_PATH, desktop_entry(**{"X-GNOME-Autostart-enabled": "true"}))
         print("korrigan: autostart enabled:", AUTOSTART_PATH)
     elif os.path.exists(AUTOSTART_PATH):
         os.remove(AUTOSTART_PATH)
         print("korrigan: autostart disabled")
+
+
+def install(on):
+    """Add (or remove) Korrigan in the desktop's app menu, with its icon."""
+    if on:
+        write_file(MENU_PATH, desktop_entry())
+        with open(os.path.join(HERE, "data", "korrigan.svg")) as f:
+            write_file(ICON_PATH, f.read())
+        print(f"korrigan: added to your app menu ({MENU_PATH}).\n"
+              "  Search for \"Korrigan\" in your launcher. It runs this copy of korrigan,\n"
+              f"  so keep this folder where it is ({HERE}).")
+    else:
+        for path in (MENU_PATH, ICON_PATH):
+            if os.path.exists(path):
+                os.remove(path)
+        set_autostart(False)
+        print("korrigan: removed from the app menu and from autostart")
+    # no cache updates needed: desktops watch ~/.local/share/applications and the user's
+    # hicolor theme has no index cache (creating one would hide icons added later)
 
 
 class App(Gtk.Application):
@@ -1193,21 +1240,26 @@ def main():
                 else "  (yours)"
             print(f"{key:12s} {name}{where}")
         return 0
+    if args.install or args.uninstall:
+        install(args.install)
     if args.autostart:
         set_autostart(args.autostart == "on")
     if args.fetch_model:
         fetch_model()
     # strip the flags handled here, forward the rest to the (possibly running) instance
+    local = ("--fetch-model", "--install", "--uninstall")
     argv, skip = [], False
     for a in sys.argv:
         if skip:
             skip = False
         elif a == "--autostart":
             skip = True
-        elif not a.startswith("--autostart=") and a != "--fetch-model":
+        elif not a.startswith("--autostart=") and a not in local:
             argv.append(a)
-    if (args.autostart or args.fetch_model) and len(argv) == 1:
+    housekeeping = args.autostart or args.fetch_model or args.install or args.uninstall
+    if housekeeping and len(argv) == 1:
         return 0  # only local housekeeping: don't start or poke an instance
+    GLib.set_prgname("korrigan")  # WM_CLASS, matching StartupWMClass in the .desktop file
     return App().run(argv)
 
 

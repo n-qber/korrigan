@@ -80,6 +80,7 @@ blocky body, dark eyes, stubby arms and four little legs.
 - `characters/`: one file per character (`claude.py`, `wisp.py`); each draws a frame from a pose.
   User characters load from `~/.config/korrigan/characters/`.
 - `shell.nix`: the Python/GTK environment
+- `flake.nix` + `package.nix`: the Nix package (app-menu entry and icon included); `data/`: the .desktop file and icon
 - `korrigan`: the launcher (`./korrigan [--idle sleep|hide] [--size N] [--source ...]`)
 - `README.md`: how to run it, plus autostart
 

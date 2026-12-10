@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Korrigan
+GenericName=Dancing desktop buddy
+Comment=A little Claude that dances when music plays
+Exec=korrigan
+Icon=io.github.n_qber.korrigan
+Terminal=false
+Categories=Utility;Amusement;
+Keywords=claude;music;dance;pet;buddy;
+StartupNotify=false
+StartupWMClass=korrigan

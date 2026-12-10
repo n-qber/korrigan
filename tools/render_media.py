@@ -12,7 +12,7 @@ import types
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(HERE)
-sys.argv = [sys.argv[0]]
+JOBS, sys.argv = sys.argv[1:], [sys.argv[0]]  # korrigan parses sys.argv on import
 sys.path.insert(0, ROOT)
 
 import cairo  # noqa: E402
@@ -258,9 +258,41 @@ def moves():
     save_gif(frames, os.path.join(OUT, "moves.gif"))
 
 
+def icon():
+    """The app icon (data/korrigan.svg): Claude mid-wave on a rounded tile."""
+    path = os.path.join(ROOT, "data", "korrigan.svg")
+    surf = cairo.SVGSurface(path, 128, 128)
+    cr = cairo.Context(surf)
+    r = 26
+    cr.new_sub_path()
+    for cx, cy, a in ((128 - r, r, -90), (128 - r, 128 - r, 0), (r, 128 - r, 90), (r, r, 180)):
+        cr.arc(cx, cy, r, math.radians(a), math.radians(a + 90))
+    cr.close_path()
+    g = cairo.LinearGradient(0, 0, 128, 128)
+    g.add_color_stop_rgb(0, 0.20, 0.18, 0.26)
+    g.add_color_stop_rgb(1, 0.13, 0.12, 0.17)
+    cr.set_source(g)
+    cr.fill()
+    pose = K.dance_pose("wave", 0.5, 1, 0.3, 0.0)
+    pose["dy"] = 0.0
+    sim = Sim("claude")
+    sim.pose, sim.particles = pose, []
+    sim.spawn("♪", 6.0, -18.5, 0, 0, 10, 4.5)
+    sim.particles[0].age = 1.0
+    cr.save()
+    cr.translate(62, 106)
+    cr.scale(4.3, 4.3)
+    K.Korrigan.draw_shadow(sim, cr)
+    K.Korrigan.draw_creature(sim, cr, pose)
+    K.Korrigan.draw_particles(sim, cr)
+    cr.restore()
+    surf.finish()
+    print("wrote", path)
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    hero()
-    music_vs_speech()
-    moves()
-    cast()
+    jobs = {"hero": hero, "music-vs-speech": music_vs_speech, "moves": moves, "characters": cast,
+            "icon": icon}
+    for name in JOBS or jobs:  # e.g. `render_media.py icon characters`
+        jobs[name]()
