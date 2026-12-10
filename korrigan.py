@@ -70,6 +70,15 @@ CREAM = (0xF7 / 255, 0xEC / 255, 0xE2 / 255)
 DEBUG = False
 
 
+def sig_info(name, ev):
+    extra = ""
+    if hasattr(ev, "new_window_state"):
+        extra = f" state={ev.new_window_state.value_nicks}"
+    elif hasattr(ev, "mode") and hasattr(ev, "detail"):
+        extra = f" mode={ev.mode.value_nick} detail={ev.detail.value_nick}"
+    return f"event {name}{extra}"
+
+
 def log(*a):
     if DEBUG:
         print(time.strftime("%H:%M:%S"), *a, flush=True)
@@ -576,6 +585,8 @@ class Korrigan(Gtk.Window):
         self.last_debug = 0.0
         self._drag = None
         self._save_src = None
+        self._shaped_size = None
+        self._reshape_src = None
 
         self.set_decorated(False)
         self.set_app_paintable(True)
@@ -600,6 +611,11 @@ class Korrigan(Gtk.Window):
         self.connect("motion-notify-event", self.on_motion)
         self.connect("configure-event", self.on_configure)
         self.connect("realize", lambda *_: self._apply_input_shape())
+        if DEBUG:
+            self.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+            for sig in ("enter-notify-event", "leave-notify-event", "grab-broken-event",
+                        "map-event", "unmap-event", "window-state-event"):
+                self.connect(sig, lambda _w, ev, s=sig: log(sig_info(s, ev)) and False)
 
         self.apply_size()
         self.place()
@@ -617,16 +633,26 @@ class Korrigan(Gtk.Window):
 
     def apply_size(self):
         w, h = self.win_size()
+        if self.get_realized():  # keep the feet where they were: grow up and out from them
+            (x, y), (ow, oh) = self.get_position(), self.get_size()
+            self.move(x + (ow - w) // 2, y + oh - h)
         self.set_size_request(w, h)
         self.resize(w, h)
-        self._apply_input_shape()
+        self._apply_input_shape()  # again from on_configure once the resize really happened
 
     def _apply_input_shape(self):
         # Only the creature takes clicks; transparent margins let clicks through.
-        w, h = self.win_size()
+        # Use the window's real size: under XWayland, Mutter clips the input region to the
+        # surface size at the moment it sees the shape, so a region set before a resize
+        # lands would stay cut off (clicks then fall through to the window behind).
+        self._reshape_src = None
+        w, h = self.get_size()
+        self._shaped_size = (w, h)
         u = self.u
         rect = cairo.RectangleInt(int(w / 2 - 11 * u), int(h - 22 * u), int(22 * u), int(22 * u))
+        log(f"input shape {rect.x},{rect.y} {rect.width}x{rect.height} in {w}x{h}")
         try:
+            self.input_shape_combine_region(None)  # force the compositor to recompute it
             self.input_shape_combine_region(cairo.Region(rect))
         except (TypeError, AttributeError):
             pass
@@ -644,6 +670,7 @@ class Korrigan(Gtk.Window):
 
     # ----- input
     def on_press(self, _w, ev):
+        log(f"press button={ev.button} type={ev.type.value_nick} at {ev.x:.0f},{ev.y:.0f}")
         if ev.button == 1:
             self._drag = (ev.x_root, ev.y_root, ev.time, False)
         elif ev.button == 3:
@@ -655,16 +682,20 @@ class Korrigan(Gtk.Window):
             x0, y0, t, _ = self._drag
             if abs(ev.x_root - x0) + abs(ev.y_root - y0) > 4:
                 self._drag = (x0, y0, t, True)
+                log("begin_move_drag")
                 self.begin_move_drag(1, int(x0), int(y0), t)
         return False
 
     def on_release(self, _w, ev):
+        log(f"release button={ev.button} drag={self._drag}")
         if ev.button == 1 and self._drag and not self._drag[3]:
             self.poke()
         self._drag = None
         return True
 
-    def on_configure(self, *_):
+    def on_configure(self, _w, ev):
+        if (ev.width, ev.height) != self._shaped_size and not self._reshape_src:
+            self._reshape_src = GLib.idle_add(self._apply_input_shape)
         if self._save_src:
             GLib.source_remove(self._save_src)
         self._save_src = GLib.timeout_add(600, self._save_position)
@@ -736,12 +767,14 @@ class Korrigan(Gtk.Window):
         menu.popup_at_pointer(ev)
 
     def set_option(self, **kw):
+        log("set_option", {k: v for k, v in kw.items() if v is not None})
+        old_size = self.cfg["size"]
         changed = False
         for k, v in kw.items():
             if v is not None and self.cfg.get(k) != v:
                 self.cfg[k] = v
                 changed = True
-        if "size" in kw and kw["size"]:
+        if self.cfg["size"] != old_size:
             self.apply_size()
         if kw.get("character"):
             self.character = characters.load(kw["character"])
@@ -838,6 +871,10 @@ class Korrigan(Gtk.Window):
 
         if DEBUG and now - self.last_debug > 1.0:
             self.last_debug = now
+            geo = (self.get_position(), self.get_size(), self.win_size(), self.get_visible())
+            if geo != getattr(self, "_last_geo", None):
+                self._last_geo = geo
+                log(f"window pos={geo[0]} size={geo[1]} want={geo[2]} visible={geo[3]}")
             np = self.mpris.now_playing()
             log(f"state={self.state:7s} mpris={'Playing ' + np[0] if np else 'idle'} "
                 f"rms={self.meter.rms:.4f} energy={self.meter.energy:.2f} bpm={self.clock.bpm:.0f} "
@@ -962,7 +999,7 @@ class Korrigan(Gtk.Window):
         cr.set_operator(cairo.OPERATOR_OVER)
         if self.alpha <= 0.01:
             return True
-        w, h = self.win_size()
+        w, h = self.get_allocated_width(), self.get_allocated_height()
         u = self.u
         cr.push_group()
         cr.translate(w / 2, h - 1.5 * u)
